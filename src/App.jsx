@@ -558,11 +558,15 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  if (session === undefined) return <div style={{ minHeight: "100vh", background: "#FFF7F8" }} />;
-  if (!session) return <Auth />;
   return (
     <ErrorBoundary>
-      <Dashboard userId={session.user.id} />
+      {session === undefined ? (
+        <div style={{ minHeight: "100vh", background: "#FFF7F8" }} />
+      ) : !session ? (
+        <Auth />
+      ) : (
+        <Dashboard userId={session.user.id} />
+      )}
     </ErrorBoundary>
   );
 }
@@ -1219,7 +1223,7 @@ function Dashboard({ userId }) {
   if (!loaded) return <div style={{ minHeight: "100vh", background: "#FFF7F8" }}><Root /></div>;
 
   return (
-    <div className="app" data-theme={tema}>
+    <div className={"app" + (secao === "movimentacoes" ? " wide" : "")} data-theme={tema}>
       <Root />
       <header className="header">
         <div className="header-left">
@@ -1741,9 +1745,7 @@ function Dashboard({ userId }) {
       {secao === "debito" && (
         <section className="bank-group"><div className="group-head"><h2>Débito</h2></div><p className="empty" style={{ margin: 0 }}>Em breve — essa seção ainda vai ser construída.</p></section>
       )}
-      {secao === "movimentacoes" && (
-        <section className="bank-group"><div className="group-head"><h2>Movimentações</h2></div><p className="empty" style={{ margin: 0 }}>Em breve — essa seção ainda vai ser construída.</p></section>
-      )}
+      {secao === "movimentacoes" && <MovimentacoesPage userId={userId} hidden={hidden} />}
       {secao === "investimentos" && (
         <section className="bank-group"><div className="group-head"><h2>Investimentos</h2></div><p className="empty" style={{ margin: 0 }}>Em breve — essa seção ainda vai ser construída.</p></section>
       )}
@@ -1795,6 +1797,431 @@ function Dashboard({ userId }) {
         <SyncOpcoesModal onClose={() => setShowSyncOpcoes(false)} onSync={(opcoes) => syncBank(opcoes)} />
       )}
     </div>
+  );
+}
+
+// ───────────────────────── Movimentações ─────────────────────────
+// Página no estilo da aba MOV da planilha: um bloco por mês (fechado por padrão, só o mês
+// atual abre sozinho), linhas editáveis com saldo corrido. À esquerda fica o cenário
+// "Planejado" (100% editável) e à direita o "Real" (com Fatura fechada / Pagamento).
+
+const MOV_TIPOS = [
+  { id: "renda", label: "RENDA", sinal: 1 },
+  { id: "emprestimo", label: "EMPRÉSTIMO", sinal: 1 },
+  { id: "pagamento", label: "PAGAMENTO", sinal: -1 },
+];
+const MOV_SINAL = { renda: 1, emprestimo: 1, pagamento: -1 };
+const MOV_REFERENCIAS_BASE = [
+  "Bado", "Braslive", "Gás", "UVA", "Samsung", "Luz", "IPTU 0.073.871-6",
+  "NuBank", "Débitos", "Bradesco", "Internet", "Condomínio",
+];
+// Linhas que todo mês já nasce preenchido (dia = dia do mês; null = sem data, "-")
+const MOV_PADRAO = [
+  { dia: 2, movimento: "emprestimo", referencia: "Bado" },
+  { dia: 2, movimento: "renda", referencia: "Braslive" },
+  { dia: 5, movimento: "pagamento", referencia: "Gás" },
+  { dia: 5, movimento: "pagamento", referencia: "UVA" },
+  { dia: 7, movimento: "pagamento", referencia: "Samsung" },
+  { dia: 8, movimento: "pagamento", referencia: "Luz" },
+  { dia: 8, movimento: "pagamento", referencia: "IPTU 0.073.871-6" },
+  { dia: 9, movimento: "pagamento", referencia: "NuBank" },
+  { dia: null, movimento: "pagamento", referencia: "Débitos" },
+  { dia: 10, movimento: "pagamento", referencia: "Bradesco" },
+  { dia: 10, movimento: "pagamento", referencia: "Internet" },
+  { dia: 10, movimento: "pagamento", referencia: "Condomínio" },
+];
+const MOV_MESES_NOMES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+const MOV_CENARIOS = ["planejado", "real"];
+
+const mapMov = (r) => ({
+  id: r.id, cenario: r.cenario, mes: r.mes, ordem: r.ordem, data: r.data,
+  movimento: r.movimento, referencia: r.referencia || "", valor: Number(r.valor) || 0,
+  fechada: !!r.fechada, pago: !!r.pago,
+});
+
+// aceita "1.234,56", "1234,56", "1234.56" e somas/subtrações simples tipo "3486,08-4,68"
+function parseValorMov(texto) {
+  const t = String(texto).replace(/\s/g, "").replace(/^=/, "");
+  if (!t) return 0;
+  const termos = t.match(/[+-]?[^+-]+/g);
+  if (!termos) return NaN;
+  let soma = 0;
+  for (const termo of termos) {
+    const limpo = termo.includes(",") ? termo.replace(/\./g, "").replace(",", ".") : termo;
+    const n = Number(limpo);
+    if (Number.isNaN(n)) return NaN;
+    soma += n;
+  }
+  return Math.round(soma * 100) / 100;
+}
+const formatValorMov = (n) =>
+  (Number(n) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const dataParaTexto = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "-");
+// devolve "YYYY-MM-DD", null (sem data) ou undefined (texto inválido)
+function textoParaData(texto, mes) {
+  const t = texto.trim();
+  if (!t || t === "-") return null;
+  const m = t.match(/^(\d{1,2})(?:\s*[/.]\s*(\d{1,2}))?(?:\s*[/.]\s*(\d{2,4}))?$/);
+  if (!m) return undefined;
+  const dia = Number(m[1]);
+  const mesNum = m[2] ? Number(m[2]) : Number(mes.slice(5, 7));
+  const ano = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : Number(mes.slice(0, 4));
+  const d = new Date(ano, mesNum - 1, dia);
+  if (d.getFullYear() !== ano || d.getMonth() !== mesNum - 1 || d.getDate() !== dia) return undefined;
+  return `${ano}-${String(mesNum).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+}
+
+// Mais antigo primeiro. Linha sem data fica logo depois da linha anterior (pela ordem de criação).
+function ordenarMov(linhas) {
+  const porOrdem = [...linhas].sort((a, b) => a.ordem - b.ordem);
+  let ultima = "";
+  return porOrdem
+    .map((r) => {
+      if (r.data) ultima = r.data;
+      return { r, chave: r.data || ultima };
+    })
+    .sort((a, b) => (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : a.r.ordem - b.r.ordem))
+    .map((x) => x.r);
+}
+
+function MovCampo({ value, onCommit, disabled, className = "", placeholder }) {
+  const [rascunho, setRascunho] = useState(null);
+  const cancelado = useRef(false);
+  return (
+    <input
+      className={"mov-input " + className}
+      value={rascunho ?? value}
+      disabled={disabled}
+      placeholder={placeholder}
+      onFocus={(e) => { cancelado.current = false; setRascunho(value); e.target.select(); }}
+      onChange={(e) => setRascunho(e.target.value)}
+      onBlur={() => {
+        if (!cancelado.current && rascunho !== null && rascunho !== value) onCommit(rascunho);
+        setRascunho(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") { cancelado.current = true; e.currentTarget.blur(); }
+      }}
+    />
+  );
+}
+
+function MovReferencia({ value, opcoes, onChange, disabled }) {
+  const [novo, setNovo] = useState(false);
+  const [texto, setTexto] = useState("");
+  const cancelado = useRef(false);
+  const confirmar = () => {
+    const t = texto.trim();
+    if (!cancelado.current && t) onChange(t);
+    setNovo(false);
+  };
+  if (novo) {
+    return (
+      <input
+        className="mov-input"
+        autoFocus
+        placeholder="Nova referência"
+        value={texto}
+        onChange={(e) => setTexto(e.target.value)}
+        onBlur={confirmar}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") { cancelado.current = true; e.currentTarget.blur(); }
+        }}
+      />
+    );
+  }
+  return (
+    <select
+      className="mov-input"
+      value={value}
+      disabled={disabled}
+      onChange={(e) => {
+        if (e.target.value === "__nova__") { cancelado.current = false; setTexto(""); setNovo(true); }
+        else onChange(e.target.value);
+      }}
+    >
+      {!value && <option value="">Selecione…</option>}
+      {opcoes.map((o) => <option key={o} value={o}>{o}</option>)}
+      <option value="__nova__">＋ Nova referência…</option>
+    </select>
+  );
+}
+
+function MovTabela({ cenario, mes, dados, opcoes, onUpdate, onAdd, onDelete, onSaldoInicial }) {
+  const real = cenario === "real";
+  return (
+    <div className={"mov-painel" + (real ? " real" : "")}>
+      <div className="mov-painel-titulo">{real ? "Real" : "Planejado"}</div>
+      <div className="mov-scroll">
+        <div className={"mov-grid mov-cabecalho" + (real ? " real" : "")}>
+          <span>DATA</span><span>MOVIMENTO</span><span>REFERÊNCIA</span><span className="dir">VALOR</span><span className="dir">SALDO</span><span />
+        </div>
+        <div className={"mov-grid mov-abertura" + (real ? " real" : "")}>
+          <span className="mov-abertura-label" style={{ gridColumn: "1 / span 3" }}>
+            Saldo inicial{dados.temOverride ? "" : " (vem do mês anterior)"}
+            {dados.temOverride && (
+              <button type="button" className="mov-link" onClick={() => onSaldoInicial(null)}>voltar ao automático</button>
+            )}
+          </span>
+          <span />
+          <MovCampo
+            className="dir mov-num"
+            value={formatValorMov(dados.abertura)}
+            onCommit={(t) => { const n = parseValorMov(t); if (!Number.isNaN(n)) onSaldoInicial(n); }}
+          />
+          <span />
+        </div>
+        {dados.linhas.map(({ r, saldo }) => {
+          const travada = real && r.fechada;
+          return (
+            <div key={r.id} className={"mov-grid mov-linha" + (real ? " real" : "") + (travada ? " travada" : "") + (real && r.pago ? " paga" : "")}>
+              <MovCampo
+                value={dataParaTexto(r.data)}
+                disabled={travada}
+                onCommit={(t) => { const d = textoParaData(t, mes); if (d !== undefined) onUpdate(r.id, { data: d }); }}
+              />
+              <select
+                className="mov-input"
+                value={r.movimento}
+                disabled={travada}
+                onChange={(e) => onUpdate(r.id, { movimento: e.target.value })}
+              >
+                {MOV_TIPOS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+              <MovReferencia value={r.referencia} opcoes={opcoes} disabled={travada} onChange={(v) => onUpdate(r.id, { referencia: v })} />
+              <MovCampo
+                className="dir mov-num"
+                value={formatValorMov(r.valor)}
+                disabled={travada}
+                onCommit={(t) => { const n = parseValorMov(t); if (!Number.isNaN(n)) onUpdate(r.id, { valor: n }); }}
+              />
+              <span className={"mov-saldo mov-num" + (saldo < 0 ? " neg" : "")}>{currency(saldo)}</span>
+              <span className="mov-acoes">
+                {real && (
+                  <>
+                    <button
+                      type="button"
+                      className={"mov-btn" + (r.fechada ? " ativo" : "")}
+                      disabled={r.fechada}
+                      onClick={() => onUpdate(r.id, { fechada: true })}
+                      title="Trava a linha para edição"
+                    >
+                      {r.fechada && <Check size={12} />} Fatura fechada
+                    </button>
+                    {r.fechada && (
+                      <button type="button" className="mov-btn" onClick={() => onUpdate(r.id, { fechada: false })} title="Destrava a linha para editar">
+                        <Pencil size={12} /> Editar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={"mov-btn pag" + (r.pago ? " ativo" : "")}
+                      onClick={() => onUpdate(r.id, { pago: !r.pago })}
+                      title={r.pago ? "Marcar como não pago" : "Marcar como pago"}
+                    >
+                      {r.pago && <Check size={12} />} Pagamento
+                    </button>
+                  </>
+                )}
+                {!travada && (
+                  <button type="button" className="mov-x" onClick={() => onDelete(r.id)} title="Remover linha" aria-label="Remover linha">
+                    <X size={13} />
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <button type="button" className="mov-add" onClick={onAdd}><Plus size={13} /> Nova linha</button>
+    </div>
+  );
+}
+
+function MovimentacoesPage({ userId, hidden }) {
+  const hoje = new Date();
+  const mesAtual = monthKey(hoje);
+  const [ano, setAno] = useState(hoje.getFullYear());
+  const [rows, setRows] = useState([]);
+  const [overrides, setOverrides] = useState([]); // { cenario, mes, saldoInicial }
+  const [loaded, setLoaded] = useState(false);
+  const [erro, setErro] = useState("");
+  const [abertos, setAbertos] = useState(() => new Set([mesAtual]));
+  const semeados = useRef(new Set());
+
+  useEffect(() => {
+    (async () => {
+      const [a, b] = await Promise.all([
+        supabase.from("movimentacoes").select("*").order("ordem"),
+        supabase.from("movimentacoes_meses").select("*"),
+      ]);
+      if (a.error) {
+        setErro(
+          a.error.code === "42P01" || /movimentacoes/.test(a.error.message)
+            ? "A tabela de movimentações ainda não existe no Supabase. Rode o arquivo schema-movimentacoes.sql no SQL Editor e recarregue a página."
+            : a.error.message
+        );
+        setLoaded(true);
+        return;
+      }
+      setRows(a.data.map(mapMov));
+      setOverrides(b.error ? [] : b.data.map((o) => ({ cenario: o.cenario, mes: o.mes, saldoInicial: Number(o.saldo_inicial) || 0 })));
+      setLoaded(true);
+    })();
+  }, []);
+
+  // meses abertos que ainda não têm nenhuma linha nascem com o modelo padrão
+  useEffect(() => {
+    if (!loaded || erro) return;
+    abertos.forEach((mes) => {
+      if (semeados.current.has(mes) || rows.some((r) => r.mes === mes)) return;
+      semeados.current.add(mes);
+      const novas = [];
+      for (const cenario of MOV_CENARIOS) {
+        MOV_PADRAO.forEach((p, i) => {
+          novas.push({
+            user_id: userId, cenario, mes, ordem: i + 1,
+            data: p.dia ? `${mes}-${String(p.dia).padStart(2, "0")}` : null,
+            movimento: p.movimento, referencia: p.referencia, valor: 0, fechada: false, pago: false,
+          });
+        });
+      }
+      // um insert por linha (em paralelo), pra nunca juntar várias linhas num comando só
+      Promise.all(novas.map((n) => supabase.from("movimentacoes").insert(n).select().single())).then((res) => {
+        const falha = res.find((x) => x.error);
+        if (falha) { setErro(falha.error.message); semeados.current.delete(mes); }
+        setRows((prev) => [...prev, ...res.filter((x) => !x.error).map((x) => mapMov(x.data))]);
+      });
+    });
+  }, [loaded, abertos, rows, erro, userId]);
+
+  const opcoesReferencia = useMemo(() => {
+    const extras = [...new Set(rows.map((r) => r.referencia.trim()).filter((r) => r && !MOV_REFERENCIAS_BASE.includes(r)))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    return [...MOV_REFERENCIAS_BASE, ...extras];
+  }, [rows]);
+
+  // saldo corrido de cada cenário, mês a mês (o fechamento de um mês é a abertura do próximo,
+  // a não ser que o saldo inicial daquele mês tenha sido digitado à mão)
+  const cadeias = useMemo(() => {
+    const meses = rows.map((r) => r.mes);
+    const primeiro = [`${ano}-01`, ...meses].sort()[0];
+    const ultimo = [`${ano}-12`, ...meses].sort().slice(-1)[0];
+    const lista = [];
+    for (let m = primeiro; m <= ultimo; m = addFatura(m, 1)) lista.push(m);
+    const out = { planejado: new Map(), real: new Map() };
+    for (const cenario of MOV_CENARIOS) {
+      let anterior = 0;
+      for (const mes of lista) {
+        const ov = overrides.find((o) => o.cenario === cenario && o.mes === mes);
+        const abertura = ov ? ov.saldoInicial : anterior;
+        let saldo = abertura;
+        const linhas = ordenarMov(rows.filter((r) => r.cenario === cenario && r.mes === mes)).map((r) => {
+          saldo = Math.round((saldo + (MOV_SINAL[r.movimento] || 0) * r.valor) * 100) / 100;
+          return { r, saldo };
+        });
+        out[cenario].set(mes, { abertura, fechamento: saldo, linhas, temOverride: !!ov });
+        anterior = saldo;
+      }
+    }
+    return out;
+  }, [rows, overrides, ano]);
+
+  const atualizar = async (id, patch) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+    const { error } = await supabase.from("movimentacoes").update(patch).eq("id", id);
+    if (error) setErro(error.message);
+  };
+  const adicionar = async (cenario, mes) => {
+    const ordem = rows.filter((r) => r.cenario === cenario && r.mes === mes).reduce((m, r) => Math.max(m, r.ordem), 0) + 1;
+    const { data, error } = await supabase
+      .from("movimentacoes")
+      .insert({ user_id: userId, cenario, mes, ordem, data: null, movimento: "pagamento", referencia: "", valor: 0, fechada: false, pago: false })
+      .select()
+      .single();
+    if (error) { setErro(error.message); return; }
+    setRows((prev) => [...prev, mapMov(data)]);
+  };
+  const remover = async (id) => {
+    setRows((prev) => prev.filter((r) => r.id !== id));
+    const { error } = await supabase.from("movimentacoes").delete().eq("id", id);
+    if (error) setErro(error.message);
+  };
+  const definirSaldoInicial = async (cenario, mes, valor) => {
+    if (valor === null) {
+      setOverrides((prev) => prev.filter((o) => !(o.cenario === cenario && o.mes === mes)));
+      const { error } = await supabase.from("movimentacoes_meses").delete().eq("cenario", cenario).eq("mes", mes);
+      if (error) setErro(error.message);
+      return;
+    }
+    setOverrides((prev) => [...prev.filter((o) => !(o.cenario === cenario && o.mes === mes)), { cenario, mes, saldoInicial: valor }]);
+    const { error } = await supabase
+      .from("movimentacoes_meses")
+      .upsert({ user_id: userId, cenario, mes, saldo_inicial: valor }, { onConflict: "user_id,cenario,mes" });
+    if (error) setErro(error.message);
+  };
+  const alternarMes = (mes) =>
+    setAbertos((prev) => {
+      const n = new Set(prev);
+      if (n.has(mes)) n.delete(mes); else n.add(mes);
+      return n;
+    });
+
+  const meses = Array.from({ length: 12 }, (_, i) => `${ano}-${String(i + 1).padStart(2, "0")}`);
+
+  return (
+    <section className={"bank-group mov-pagina" + (hidden ? " mov-hidden" : "")}>
+      <div className="group-head">
+        <h2>Movimentações</h2>
+        <div className="mov-ano">
+          <button type="button" className="icon-btn" onClick={() => setAno(ano - 1)} aria-label="Ano anterior"><ChevronLeft size={14} /></button>
+          <strong>{ano}</strong>
+          <button type="button" className="icon-btn" onClick={() => setAno(ano + 1)} aria-label="Próximo ano"><ChevronRight size={14} /></button>
+        </div>
+      </div>
+      {erro && <p className="mov-erro">{erro}</p>}
+      {!loaded && <p className="empty">Carregando…</p>}
+      {loaded && !erro && (
+        <div className="mov-meses">
+          {meses.map((mes) => {
+            const aberto = abertos.has(mes);
+            const nome = MOV_MESES_NOMES[Number(mes.slice(5, 7)) - 1];
+            const plan = cadeias.planejado.get(mes);
+            const real = cadeias.real.get(mes);
+            return (
+              <div key={mes} className={"mov-mes" + (mes === mesAtual ? " atual" : "")}>
+                <button type="button" className="mov-mes-head" onClick={() => alternarMes(mes)} aria-expanded={aberto}>
+                  {aberto ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  <span className="mov-mes-nome">{nome} {ano}{mes === mesAtual && <em>atual</em>}</span>
+                  <span className="mov-mes-resumo mov-num">
+                    Planejado {plan ? currency(plan.fechamento) : "—"} · Real {real ? currency(real.fechamento) : "—"}
+                  </span>
+                </button>
+                {aberto && plan && real && (
+                  <div className="mov-mes-corpo">
+                    {MOV_CENARIOS.map((cenario) => (
+                      <MovTabela
+                        key={cenario}
+                        cenario={cenario}
+                        mes={mes}
+                        dados={cenario === "real" ? real : plan}
+                        opcoes={opcoesReferencia}
+                        onUpdate={atualizar}
+                        onAdd={() => adicionar(cenario, mes)}
+                        onDelete={remover}
+                        onSaldoInicial={(v) => definirSaldoInicial(cenario, mes, v)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -3400,6 +3827,54 @@ function Root() {
       .cat-bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
       .cat-bar-fill { height: 100%; border-radius: 3px; transition: width .3s; }
       .empty { color: var(--muted); font-size: 14px; padding: 20px 0; text-align: center; }
+      .app.wide { max-width: 1560px; }
+      .mov-ano { display: flex; align-items: center; gap: 10px; }
+      .mov-ano strong { font-size: 14px; min-width: 40px; text-align: center; }
+      .mov-erro { background: var(--surface-2); border: 1px solid var(--danger); color: var(--danger); border-radius: 10px; padding: 10px 12px; font-size: 13px; margin: 0 0 12px; }
+      .mov-meses { display: grid; gap: 10px; }
+      .mov-mes { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+      .mov-mes.atual { border-color: var(--gold); }
+      .mov-mes-head { width: 100%; display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: none; padding: 12px 14px; color: var(--text); font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
+      .mov-mes-nome { flex: 1; display: flex; align-items: center; gap: 8px; }
+      .mov-mes-nome em { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #FFFFFF; background: var(--gold); border-radius: 999px; padding: 2px 8px; }
+      .mov-mes-resumo { font-size: 12px; font-weight: 500; color: var(--muted); }
+      .mov-mes-corpo { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px; }
+      .mov-painel { min-width: 0; display: grid; gap: 6px; align-content: start; }
+      .mov-painel-titulo { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; color: var(--muted); }
+      .mov-painel.real .mov-painel-titulo { color: var(--gold); }
+      .mov-scroll { overflow-x: auto; padding-bottom: 4px; }
+      .mov-grid { display: grid; grid-template-columns: 62px 118px minmax(120px, 1fr) 96px 110px 36px; gap: 6px; align-items: center; min-width: 560px; padding: 3px 0; }
+      .mov-grid.real { grid-template-columns: 62px 118px minmax(120px, 1fr) 96px 110px 300px; min-width: 860px; }
+      .mov-cabecalho { font-size: 10px; letter-spacing: 0.08em; font-weight: 700; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+      .mov-cabecalho .dir, .mov-grid .dir { text-align: right; }
+      .mov-abertura { font-size: 12px; color: var(--muted); }
+      .mov-abertura-label { display: flex; align-items: center; gap: 8px; }
+      .mov-link { background: none; border: none; padding: 0; color: var(--gold); font-size: 11px; font-family: inherit; cursor: pointer; text-decoration: underline; }
+      .mov-linha { border-bottom: 1px dashed var(--line); padding: 4px 0; }
+      .mov-linha.travada { background: var(--surface-2); }
+      .mov-linha.paga .mov-saldo { color: var(--ok); }
+      .mov-input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 7px; color: var(--text); font-size: 12px; font-family: inherit; }
+      .mov-input:focus { outline: none; border-color: var(--gold); }
+      .mov-input:disabled { background: transparent; border-color: transparent; color: var(--text); opacity: 1; -webkit-text-fill-color: var(--text); appearance: none; -webkit-appearance: none; }
+      .mov-num { font-family: 'IBM Plex Mono', monospace; }
+      .mov-saldo { text-align: right; font-size: 12px; font-weight: 600; }
+      .mov-saldo.neg { color: var(--danger); }
+      .mov-acoes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+      .mov-btn { display: inline-flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; font-size: 11px; font-weight: 600; font-family: inherit; color: var(--text); cursor: pointer; white-space: nowrap; }
+      .mov-btn:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }
+      .mov-btn.ativo { background: var(--gold); border-color: var(--gold); color: #FFFFFF; }
+      .mov-btn.pag.ativo { background: var(--ok); border-color: var(--ok); }
+      .mov-btn:disabled { cursor: default; }
+      .mov-x { background: none; border: none; color: var(--muted); cursor: pointer; padding: 4px; display: inline-flex; border-radius: 999px; }
+      .mov-x:hover { color: var(--danger); }
+      .mov-add { justify-self: start; display: inline-flex; align-items: center; gap: 4px; background: none; border: 1px dashed var(--line); border-radius: 999px; padding: 5px 12px; color: var(--muted); font-size: 11px; font-family: inherit; cursor: pointer; }
+      .mov-add:hover { color: var(--gold); border-color: var(--gold); }
+      .mov-hidden .mov-num { filter: blur(6px); }
+      .mov-hidden .mov-num:focus { filter: none; }
+      @media (max-width: 1100px) {
+        .mov-mes-corpo { grid-template-columns: 1fr; }
+        .mov-mes-resumo { display: none; }
+      }
       .ledger-list { display: grid; }
       .ledger-row { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
       .ledger-date { color: var(--muted); font-family: 'IBM Plex Mono', monospace; }
