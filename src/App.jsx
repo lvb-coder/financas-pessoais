@@ -1891,18 +1891,8 @@ function textoParaData(texto, mes) {
   return `${ano}-${String(mesNum).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
 }
 
-// Mais antigo primeiro. Linha sem data fica logo depois da linha anterior (pela ordem de criação).
-function ordenarMov(linhas) {
-  const porOrdem = [...linhas].sort((a, b) => a.ordem - b.ordem);
-  let ultima = "";
-  return porOrdem
-    .map((r) => {
-      if (r.data) ultima = r.data;
-      return { r, chave: r.data || ultima };
-    })
-    .sort((a, b) => (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : a.r.ordem - b.r.ordem))
-    .map((x) => x.r);
-}
+// A ordem das linhas é a que você montar (setinhas ▲▼ movem a linha); linhas novas entram no fim.
+const ordenarMov = (linhas) => [...linhas].sort((a, b) => a.ordem - b.ordem);
 
 function MovCampo({ value, onCommit, disabled, className = "", placeholder }) {
   const [rascunho, setRascunho] = useState(null);
@@ -1969,23 +1959,21 @@ function MovReferencia({ value, opcoes, onChange, disabled }) {
   );
 }
 
-function MovTabela({ cenario, mes, dados, opcoes, onUpdate, onAdd, onDelete, onSaldoInicial }) {
+function MovTabela({ cenario, mes, dados, opcoes, onUpdate, onAdd, onDelete, onMover, onSaldoInicial }) {
   const real = cenario === "real";
   return (
     <div className={"mov-painel" + (real ? " real" : "")}>
-      <div className="mov-painel-titulo">{real ? "Real" : "Planejado"}</div>
       <div className="mov-scroll">
         <div className={"mov-grid mov-cabecalho" + (real ? " real" : "")}>
-          <span>DATA</span><span>MOVIMENTO</span><span>REFERÊNCIA</span><span className="dir">VALOR</span><span className="dir">SALDO</span>{real ? <span className="mov-cab-acoes" title="Fatura fechada · Pagamento">FAT · PAGO</span> : <span />}
+          <span /><span>DATA</span><span>MOVIMENTO</span><span>REFERÊNCIA</span><span className="dir">VALOR</span><span className="dir">SALDO</span>{real ? <span className="mov-cab-acoes" title="Fatura fechada · Pagamento">FAT · PAGO</span> : <span />}
         </div>
         <div className={"mov-grid mov-abertura" + (real ? " real" : "")}>
-          <span className="mov-abertura-label" style={{ gridColumn: "1 / span 3" }}>
+          <span className="mov-abertura-label" style={{ gridColumn: "1 / span 5" }}>
             Saldo inicial{dados.temOverride ? "" : " (vem do mês anterior)"}
             {dados.temOverride && (
               <button type="button" className="mov-link" onClick={() => onSaldoInicial(null)}>voltar ao automático</button>
             )}
           </span>
-          <span />
           <MovCampo
             className="dir mov-num"
             value={formatValorMov(dados.abertura)}
@@ -1993,10 +1981,14 @@ function MovTabela({ cenario, mes, dados, opcoes, onUpdate, onAdd, onDelete, onS
           />
           <span />
         </div>
-        {dados.linhas.map(({ r, saldo }) => {
+        {dados.linhas.map(({ r, saldo }, idx) => {
           const travada = real && r.fechada;
           return (
-            <div key={r.id} className={"mov-grid mov-linha" + (real ? " real" : "") + (travada ? " travada" : "") + (real && r.pago ? " paga" : "")}>
+            <div key={r.id} className={"mov-grid mov-linha" + (real ? " real" : "") + (travada ? " travada" : "") + (r.pago ? " paga" : "")}>
+              <span className="mov-mover">
+                <button type="button" disabled={idx === 0} onClick={() => onMover(r.id, -1)} title="Subir linha" aria-label="Subir linha"><ChevronUp size={12} /></button>
+                <button type="button" disabled={idx === dados.linhas.length - 1} onClick={() => onMover(r.id, 1)} title="Descer linha" aria-label="Descer linha"><ChevronDown size={12} /></button>
+              </span>
               <MovCampo
                 value={dataParaTexto(r.data)}
                 disabled={travada}
@@ -2221,6 +2213,21 @@ function MovimentacoesPage({ userId, hidden }) {
     if (error) { setErro(error.message); return; }
     setRows((prev) => [...prev, mapMov(data)]);
   };
+  const mover = async (cenario, mes, id, dir) => {
+    const lista = ordenarMov(rows.filter((r) => r.cenario === cenario && r.mes === mes));
+    const i = lista.findIndex((r) => r.id === id);
+    const outro = lista[i + dir];
+    if (i < 0 || !outro) return;
+    const a = lista[i];
+    let oa = outro.ordem, ob = a.ordem;
+    if (oa === ob) { oa = outro.ordem + dir; } // ordens iguais (raro): desempata
+    setRows((prev) => prev.map((r) => (r.id === a.id ? { ...r, ordem: oa } : r.id === outro.id ? { ...r, ordem: ob } : r)));
+    const [x, y] = await Promise.all([
+      supabase.from("movimentacoes").update({ ordem: oa }).eq("id", a.id),
+      supabase.from("movimentacoes").update({ ordem: ob }).eq("id", outro.id),
+    ]);
+    if (x.error || y.error) setErro((x.error || y.error).message);
+  };
   const remover = async (id) => {
     setRows((prev) => prev.filter((r) => r.id !== id));
     const { error } = await supabase.from("movimentacoes").delete().eq("id", id);
@@ -2273,12 +2280,12 @@ function MovimentacoesPage({ userId, hidden }) {
                   {aberto ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                   <span className="mov-mes-nome">{nome} {ano}{mes === mesAtual && <em>atual</em>}</span>
                   <span className="mov-mes-resumo mov-num">
-                    Planejado {plan ? currency(plan.fechamento) : "—"} · Real {real ? currency(real.fechamento) : "—"}
+                    {mes >= mesAtual && <>Planejado {plan ? currency(plan.fechamento) : "—"} · </>}Real {real ? currency(real.fechamento) : "—"}
                   </span>
                 </button>
                 {aberto && plan && real && (
-                  <div className="mov-mes-corpo">
-                    {MOV_CENARIOS.map((cenario) => (
+                  <div className={"mov-mes-corpo" + (mes < mesAtual ? " so-real" : "")}>
+                    {MOV_CENARIOS.filter((c) => c === "real" || mes >= mesAtual).map((cenario) => (
                       <MovTabela
                         key={cenario}
                         cenario={cenario}
@@ -2288,6 +2295,7 @@ function MovimentacoesPage({ userId, hidden }) {
                         onUpdate={atualizar}
                         onAdd={() => adicionar(cenario, mes)}
                         onDelete={remover}
+                        onMover={(id, d) => mover(cenario, mes, id, d)}
                         onSaldoInicial={(v) => definirSaldoInicial(cenario, mes, v)}
                       />
                     ))}
@@ -3920,8 +3928,8 @@ function Root() {
       .mov-painel-titulo { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; color: var(--muted); }
       .mov-painel.real .mov-painel-titulo { color: var(--gold); }
       .mov-scroll { overflow-x: auto; padding-bottom: 4px; }
-      .mov-grid { display: grid; grid-template-columns: 40px 92px minmax(86px, 1fr) 74px 82px 30px; gap: 4px; align-items: center; min-width: 0; padding: 2px 0; }
-      .mov-grid.real { grid-template-columns: 40px 92px minmax(86px, 1fr) 74px 82px 88px; }
+      .mov-grid { display: grid; grid-template-columns: 16px 40px 92px minmax(86px, 1fr) 74px 82px 24px; gap: 4px; align-items: center; min-width: 0; padding: 2px 0; }
+      .mov-grid.real { grid-template-columns: 16px 40px 92px minmax(86px, 1fr) 74px 82px 88px; }
       .mov-cabecalho { font-size: 10px; letter-spacing: 0.08em; font-weight: 700; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 6px; }
       .mov-cabecalho .dir, .mov-grid .dir { text-align: right; }
       .mov-abertura { font-size: 12px; color: var(--muted); }
@@ -3929,7 +3937,14 @@ function Root() {
       .mov-link { background: none; border: none; padding: 0; color: var(--gold); font-size: 11px; font-family: inherit; cursor: pointer; text-decoration: underline; }
       .mov-linha { border-bottom: 1px dashed var(--line); padding: 4px 0; }
       .mov-linha.travada { background: var(--surface-2); }
+      .mov-linha.paga { background: color-mix(in srgb, var(--ok) 18%, var(--surface)); }
+      .mov-linha.paga .mov-input:disabled { background: transparent; }
       .mov-linha.paga .mov-saldo { color: var(--ok); }
+      .mov-mover { display: flex; flex-direction: column; align-items: center; }
+      .mov-mover button { background: none; border: none; padding: 0; height: 13px; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; }
+      .mov-mover button:hover:not(:disabled) { color: var(--gold); }
+      .mov-mover button:disabled { opacity: 0.25; cursor: default; }
+      .mov-mes-corpo.so-real { grid-template-columns: minmax(0, 620px); }
       .mov-input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 4px; color: var(--text); font-size: 11.5px; font-family: inherit; }
       .mov-input:focus { outline: none; border-color: var(--gold); }
       .mov-input:disabled { background: transparent; border-color: transparent; color: var(--text); opacity: 1; -webkit-text-fill-color: var(--text); appearance: none; -webkit-appearance: none; }
