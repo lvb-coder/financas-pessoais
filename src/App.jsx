@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, Component } from "react";
-import { Plus, Settings, X, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Inbox, Check, LogOut, Landmark, RefreshCw, RotateCcw, Pencil, Eye, EyeOff, Shield, Undo2, Redo2, Moon, Sun, User, Menu } from "lucide-react";
+import { Plus, Settings, X, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Inbox, Check, LogOut, Landmark, RefreshCw, RotateCcw, Pencil, Lock, Eye, EyeOff, Shield, Undo2, Redo2, Moon, Sun, User, Menu } from "lucide-react";
 import { PluggyConnect } from "pluggy-connect-sdk";
 import { supabase } from "./supabaseClient";
 import Auth from "./Auth";
@@ -1833,6 +1833,25 @@ const MOV_PADRAO = [
 const MOV_MESES_NOMES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const MOV_CENARIOS = ["planejado", "real"];
 
+// Dados da aba MOV da planilha FINANCEIRO - 2026 (dez/2025 a dez/2026), usados para preencher o Real.
+// Cada linha: [dia (null = sem data), movimento, referência, valor, pago(1/0)]
+const MOV_HISTORICO = {
+  "2025-12": [[1, "emprestimo", "Bado", 8000.0, 0], [1, "pagamento", "Personal", 550.0, 0], [3, "pagamento", "Bradesco", 3481.4, 0], [3, "pagamento", "NuBank", 483.22, 0], [5, "pagamento", "Gás", 69.2, 0], [7, "pagamento", "Samsung", 0.0, 0], [null, "pagamento", "Débitos", 300.0, 0], [8, "pagamento", "Luz", 234.65, 0], [10, "pagamento", "Internet", 358.29, 0], [10, "pagamento", "Condomínio", 1900.94, 0]],
+  "2026-01": [[2, "emprestimo", "Bado", 6000.0, 0], [3, "pagamento", "Bradesco", 5706.46, 0], [3, "pagamento", "NuBank", 545.71, 0], [5, "renda", "ORB Music", 3326.23, 0], [5, "pagamento", "Gás", 69.18, 0], [5, "pagamento", "UVA", 124.98, 0], [6, "pagamento", "UVA", 141.65, 0], [7, "pagamento", "Samsung", 0.0, 0], [null, "pagamento", "Débitos", 300.0, 0], [8, "pagamento", "Luz", 333.9, 0], [10, "pagamento", "Internet", 358.29, 0], [10, "pagamento", "Condomínio", 1689.9, 0]],
+  "2026-02": [[2, "emprestimo", "Bado", 6600.0, 0], [3, "pagamento", "Bradesco", 6986.11, 0], [9, "pagamento", "NuBank", 732.56, 0], [5, "renda", "ORB Music", 3561.02, 0], [5, "pagamento", "Gás", 69.16, 0], [5, "pagamento", "UVA", 124.98, 0], [7, "pagamento", "Samsung", 0.0, 0], [null, "pagamento", "Débitos", 300.0, 0], [8, "pagamento", "Luz", 426.64, 0], [10, "pagamento", "Internet", 358.28, 0], [10, "pagamento", "Condomínio", 1753.73, 0]],
+  "2026-03": [[2, "emprestimo", "Bado", 8000.0, 0], [3, "pagamento", "Bradesco", 5388.17, 0], [5, "renda", "ORB Music", 3733.5, 0], [5, "pagamento", "Gás", 69.14, 0], [5, "pagamento", "UVA", 124.98, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 305.04, 0], [9, "pagamento", "NuBank", 2874.96, 0], [null, "pagamento", "Débitos", 300.0, 0], [10, "pagamento", "Internet", 358.29, 0], [10, "pagamento", "Condomínio", 1812.56, 0], [11, "pagamento", "Biquini de Fita", 238.48, 0], [11, "renda", "Jade + Unk", 393.8, 0]],
+  "2026-04": [[2, "emprestimo", "Bado", 8000.0, 0], [5, "renda", "ORB Music", 3733.5, 0], [5, "pagamento", "Gás", 67.79, 0], [5, "pagamento", "UVA", 127.6, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 326.57, 0], [8, "pagamento", "IPTU 0.073.871-6", 353.08, 0], [9, "pagamento", "NuBank", 2624.19, 0], [null, "pagamento", "Débitos", 0.0, 0], [10, "pagamento", "Bradesco", 6054.43, 0], [10, "pagamento", "Internet", 364.35, 0], [10, "pagamento", "Condomínio", 1866.32, 0]],
+  "2026-05": [[2, "emprestimo", "Bado", 7500.0, 0], [5, "renda", "ORB Music", 3824.05, 0], [5, "pagamento", "Gás", 66.04, 0], [5, "pagamento", "UVA", 124.98, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 429.26, 0], [8, "pagamento", "IPTU 0.073.871-6", 339.5, 0], [9, "pagamento", "NuBank", 5251.0, 0], [null, "pagamento", "Débitos", 300.0, 0], [10, "pagamento", "Bradesco", 2466.93, 0], [10, "pagamento", "Internet", 358.29, 0], [10, "pagamento", "Condomínio", 1907.45, 0]],
+  "2026-06": [[2, "emprestimo", "Bado", 7600.0, 0], [5, "renda", "ORB Music", 3738.77, 0], [5, "pagamento", "Gás", 67.48, 0], [5, "pagamento", "UVA", 124.98, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 325.43, 0], [8, "pagamento", "IPTU 0.073.871-6", 339.5, 0], [9, "pagamento", "NuBank", 5804.09, 1], [null, "pagamento", "Débitos", 300.0, 0], [10, "pagamento", "Bradesco", 2224.91, 1], [10, "pagamento", "Internet", 358.29, 0], [10, "pagamento", "Condomínio", 1896.31, 0]],
+  "2026-07": [[2, "emprestimo", "Bado", 7666.0, 0], [5, "renda", "ORB Music", 5120.51, 0], [5, "pagamento", "Gás", 67.29, 0], [5, "pagamento", "UVA", 124.98, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 315.69, 0], [8, "pagamento", "IPTU 0.073.871-6", 339.5, 0], [9, "pagamento", "NuBank", 4011.9, 1], [null, "pagamento", "Débitos", 460.0, 0], [10, "pagamento", "Bradesco", 3687.09, 1], [10, "pagamento", "Internet", 360.33, 0], [10, "pagamento", "Condomínio", 1839.48, 0]],
+  "2026-08": [[2, "emprestimo", "Bado", 6200.0, 0], [2, "renda", "ORB Music", 4994.5, 0], [5, "pagamento", "Gás", 67.39, 0], [5, "pagamento", "UVA", 127.52, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 370.68, 0], [8, "pagamento", "IPTU 0.073.871-6", 0.0, 0], [9, "pagamento", "NuBank", 4303.14, 1], [null, "pagamento", "Débitos", 0.0, 0], [10, "pagamento", "Bradesco", 4211.88, 1], [10, "pagamento", "Internet", 361.58, 0], [10, "pagamento", "Condomínio", 1785.03, 0]],
+  "2026-09": [[2, "emprestimo", "Bado", 6800.0, 0], [2, "renda", "ORB Music", 4994.51, 0], [5, "pagamento", "Gás", 66.72, 1], [5, "pagamento", "UVA", 124.98, 1], [7, "pagamento", "Samsung", 0.0, 1], [8, "pagamento", "Luz", 298.45, 1], [8, "pagamento", "IPTU 0.073.871-6", 0.0, 0], [9, "pagamento", "NuBank", 5193.49, 1], [null, "pagamento", "Débitos", 0.0, 1], [10, "pagamento", "Bradesco", 3977.88, 1], [10, "pagamento", "Internet", 361.58, 1], [10, "pagamento", "Condomínio", 1889.87, 0]],
+  "2026-10": [[2, "emprestimo", "Bado", 10000.0, 0], [2, "renda", "ORB Music", 11846.51, 0], [5, "pagamento", "Gás", 68.8, 1], [5, "pagamento", "UVA", 127.6, 1], [7, "pagamento", "Samsung", 0.0, 1], [8, "pagamento", "Luz", 272.0, 1], [8, "pagamento", "IPTU 0.073.871-6", 719.74, 1], [9, "pagamento", "NuBank", 6668.06, 1], [null, "pagamento", "Débitos", 0.0, 0], [10, "pagamento", "Bradesco", 5204.26, 1], [10, "pagamento", "Internet", 377.92, 1], [10, "pagamento", "Condomínio", 1776.44, 1]],
+  "2026-11": [[2, "emprestimo", "Bado", 0.0, 0], [2, "renda", "Braslive", 6500.0, 0], [5, "pagamento", "Gás", 68.06, 1], [5, "pagamento", "UVA", 127.6, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 361.7, 1], [8, "pagamento", "IPTU 0.073.871-6", 0.0, 0], [9, "pagamento", "NuBank", 5841.82, 0], [null, "pagamento", "Débitos", 0.0, 0], [10, "pagamento", "Bradesco", 7353.68, 0], [10, "pagamento", "Internet", 377.92, 0], [10, "pagamento", "Condomínio", 1723.05, 0]],
+  "2026-12": [[2, "emprestimo", "Bado", 0.0, 0], [2, "renda", "Braslive", 6500.0, 0], [5, "pagamento", "Gás", 69.56, 0], [5, "pagamento", "UVA", 127.6, 0], [7, "pagamento", "Samsung", 0.0, 0], [8, "pagamento", "Luz", 414.14, 0], [8, "pagamento", "IPTU 0.073.871-6", 366.66, 0], [9, "pagamento", "NuBank", 4786.17, 0], [null, "pagamento", "Débitos", 200.0, 0], [10, "pagamento", "Bradesco", 6201.64, 0], [10, "pagamento", "Internet", 377.92, 0], [10, "pagamento", "Condomínio", 2123.38, 0]],
+};
+const MOV_SALDOS_INICIAIS = {"2025-12": 147.65, "2026-01": 584.49, "2026-02": 766.57, "2026-03": 0.0, "2026-04": 394.89, "2026-05": 0.0, "2026-06": 180.59, "2026-07": 0.0, "2026-08": 0.0, "2026-09": 0.0, "2026-10": 0.0, "2026-12": 0.0};
+
 const mapMov = (r) => ({
   id: r.id, cenario: r.cenario, mes: r.mes, ordem: r.ordem, data: r.data,
   movimento: r.movimento, referencia: r.referencia || "", valor: Number(r.valor) || 0,
@@ -1957,7 +1976,7 @@ function MovTabela({ cenario, mes, dados, opcoes, onUpdate, onAdd, onDelete, onS
       <div className="mov-painel-titulo">{real ? "Real" : "Planejado"}</div>
       <div className="mov-scroll">
         <div className={"mov-grid mov-cabecalho" + (real ? " real" : "")}>
-          <span>DATA</span><span>MOVIMENTO</span><span>REFERÊNCIA</span><span className="dir">VALOR</span><span className="dir">SALDO</span><span />
+          <span>DATA</span><span>MOVIMENTO</span><span>REFERÊNCIA</span><span className="dir">VALOR</span><span className="dir">SALDO</span>{real ? <span className="mov-cab-acoes" title="Fatura fechada · Pagamento">FAT · PAGO</span> : <span />}
         </div>
         <div className={"mov-grid mov-abertura" + (real ? " real" : "")}>
           <span className="mov-abertura-label" style={{ gridColumn: "1 / span 3" }}>
@@ -2002,35 +2021,32 @@ function MovTabela({ cenario, mes, dados, opcoes, onUpdate, onAdd, onDelete, onS
               <span className="mov-acoes">
                 {real && (
                   <>
-                    <button
-                      type="button"
-                      className={"mov-btn" + (r.fechada ? " ativo" : "")}
-                      disabled={r.fechada}
-                      onClick={() => onUpdate(r.id, { fechada: true })}
-                      title="Trava a linha para edição"
-                    >
-                      {r.fechada && <Check size={12} />} Fatura fechada
-                    </button>
-                    {r.fechada && (
-                      <button type="button" className="mov-btn" onClick={() => onUpdate(r.id, { fechada: false })} title="Destrava a linha para editar">
-                        <Pencil size={12} /> Editar
+                    {r.fechada ? (
+                      <button type="button" className="mov-ic ativo" onClick={() => onUpdate(r.id, { fechada: false })} title="Fatura fechada — clique para editar de novo" aria-label="Editar de novo">
+                        <Pencil size={13} />
+                      </button>
+                    ) : (
+                      <button type="button" className="mov-ic" onClick={() => onUpdate(r.id, { fechada: true })} title="Fatura fechada (trava a linha)" aria-label="Fatura fechada">
+                        <Lock size={13} />
                       </button>
                     )}
                     <button
                       type="button"
-                      className={"mov-btn pag" + (r.pago ? " ativo" : "")}
+                      className={"mov-ic pag" + (r.pago ? " ativo" : "")}
                       onClick={() => onUpdate(r.id, { pago: !r.pago })}
-                      title={r.pago ? "Marcar como não pago" : "Marcar como pago"}
+                      title={r.pago ? "Pago — clique para desmarcar" : "Marcar como pago"}
+                      aria-label="Pagamento"
+                      aria-pressed={r.pago}
                     >
-                      {r.pago && <Check size={12} />} Pagamento
+                      <Check size={13} />
                     </button>
                   </>
                 )}
-                {!travada && (
-                  <button type="button" className="mov-x" onClick={() => onDelete(r.id)} title="Remover linha" aria-label="Remover linha">
+                {!travada ? (
+                  <button type="button" className="mov-ic mov-x" onClick={() => onDelete(r.id)} title="Remover linha" aria-label="Remover linha">
                     <X size={13} />
                   </button>
-                )}
+                ) : real ? <span className="mov-ic vazio" /> : null}
               </span>
             </div>
           );
@@ -2073,28 +2089,51 @@ function MovimentacoesPage({ userId, hidden }) {
     })();
   }, []);
 
-  // meses abertos que ainda não têm nenhuma linha nascem com o modelo padrão
+  // meses abertos que ainda não têm linhas nascem preenchidos: o Planejado com o modelo padrão e o
+  // Real com os dados da planilha (quando existem) ou também com o modelo padrão.
+  // Um Real que só tem as linhas padrão zeradas (nada mexido) é trocado pelos dados da planilha.
   useEffect(() => {
     if (!loaded || erro) return;
     abertos.forEach((mes) => {
-      if (semeados.current.has(mes) || rows.some((r) => r.mes === mes)) return;
-      semeados.current.add(mes);
-      const novas = [];
       for (const cenario of MOV_CENARIOS) {
-        MOV_PADRAO.forEach((p, i) => {
-          novas.push({
-            user_id: userId, cenario, mes, ordem: i + 1,
-            data: p.dia ? `${mes}-${String(p.dia).padStart(2, "0")}` : null,
-            movimento: p.movimento, referencia: p.referencia, valor: 0, fechada: false, pago: false,
-          });
-        });
+        const chave = `${mes}|${cenario}`;
+        if (semeados.current.has(chave)) continue;
+        const atuais = rows.filter((r) => r.cenario === cenario && r.mes === mes);
+        const hist = cenario === "real" ? MOV_HISTORICO[mes] : null;
+        const intocado = atuais.length > 0 && atuais.every((r) => r.valor === 0 && !r.pago && !r.fechada);
+        if (atuais.length > 0 && !(hist && intocado)) continue;
+        semeados.current.add(chave);
+        const modelo = hist
+          ? hist.map(([dia, movimento, referencia, valor, pago]) => ({ dia, movimento, referencia, valor, pago: !!pago }))
+          : MOV_PADRAO.map((p) => ({ ...p, valor: 0, pago: false }));
+        const novas = modelo.map((p, i) => ({
+          user_id: userId, cenario, mes, ordem: i + 1,
+          data: p.dia ? `${mes}-${String(p.dia).padStart(2, "0")}` : null,
+          movimento: p.movimento, referencia: p.referencia, valor: p.valor, fechada: false, pago: p.pago,
+        }));
+        const saldoIni = hist && MOV_SALDOS_INICIAIS[mes] !== undefined ? MOV_SALDOS_INICIAIS[mes] : null;
+        (async () => {
+          // troca as linhas padrão zeradas pelas da planilha (delete + inserts de uma linha só)
+          if (atuais.length > 0) {
+            const del = await supabase.from("movimentacoes").delete().eq("cenario", cenario).eq("mes", mes);
+            if (del.error) { setErro(del.error.message); semeados.current.delete(chave); return; }
+            setRows((prev) => prev.filter((r) => !(r.cenario === cenario && r.mes === mes)));
+          }
+          // um insert por linha (em paralelo), pra nunca juntar várias linhas num comando só
+          const res = await Promise.all(novas.map((n) => supabase.from("movimentacoes").insert(n).select().single()));
+          const falha = res.find((x) => x.error);
+          if (falha) { setErro(falha.error.message); semeados.current.delete(chave); }
+          setRows((prev) => [...prev, ...res.filter((x) => !x.error).map((x) => mapMov(x.data))]);
+          if (saldoIni !== null) {
+            const up = await supabase
+              .from("movimentacoes_meses")
+              .upsert({ user_id: userId, cenario, mes, saldo_inicial: saldoIni }, { onConflict: "user_id,cenario,mes" });
+            if (!up.error) {
+              setOverrides((prev) => [...prev.filter((o) => !(o.cenario === cenario && o.mes === mes)), { cenario, mes, saldoInicial: saldoIni }]);
+            }
+          }
+        })();
       }
-      // um insert por linha (em paralelo), pra nunca juntar várias linhas num comando só
-      Promise.all(novas.map((n) => supabase.from("movimentacoes").insert(n).select().single())).then((res) => {
-        const falha = res.find((x) => x.error);
-        if (falha) { setErro(falha.error.message); semeados.current.delete(mes); }
-        setRows((prev) => [...prev, ...res.filter((x) => !x.error).map((x) => mapMov(x.data))]);
-      });
     });
   }, [loaded, abertos, rows, erro, userId]);
 
@@ -3827,7 +3866,7 @@ function Root() {
       .cat-bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
       .cat-bar-fill { height: 100%; border-radius: 3px; transition: width .3s; }
       .empty { color: var(--muted); font-size: 14px; padding: 20px 0; text-align: center; }
-      .app.wide { max-width: 1560px; }
+      .app.wide { max-width: 1180px; }
       .mov-ano { display: flex; align-items: center; gap: 10px; }
       .mov-ano strong { font-size: 14px; min-width: 40px; text-align: center; }
       .mov-erro { background: var(--surface-2); border: 1px solid var(--danger); color: var(--danger); border-radius: 10px; padding: 10px 12px; font-size: 13px; margin: 0 0 12px; }
@@ -3843,8 +3882,8 @@ function Root() {
       .mov-painel-titulo { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; color: var(--muted); }
       .mov-painel.real .mov-painel-titulo { color: var(--gold); }
       .mov-scroll { overflow-x: auto; padding-bottom: 4px; }
-      .mov-grid { display: grid; grid-template-columns: 62px 118px minmax(120px, 1fr) 96px 110px 36px; gap: 6px; align-items: center; min-width: 560px; padding: 3px 0; }
-      .mov-grid.real { grid-template-columns: 62px 118px minmax(120px, 1fr) 96px 110px 300px; min-width: 860px; }
+      .mov-grid { display: grid; grid-template-columns: 40px 92px minmax(86px, 1fr) 74px 82px 30px; gap: 4px; align-items: center; min-width: 0; padding: 2px 0; }
+      .mov-grid.real { grid-template-columns: 40px 92px minmax(86px, 1fr) 74px 82px 88px; }
       .mov-cabecalho { font-size: 10px; letter-spacing: 0.08em; font-weight: 700; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 6px; }
       .mov-cabecalho .dir, .mov-grid .dir { text-align: right; }
       .mov-abertura { font-size: 12px; color: var(--muted); }
@@ -3853,20 +3892,21 @@ function Root() {
       .mov-linha { border-bottom: 1px dashed var(--line); padding: 4px 0; }
       .mov-linha.travada { background: var(--surface-2); }
       .mov-linha.paga .mov-saldo { color: var(--ok); }
-      .mov-input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 7px; color: var(--text); font-size: 12px; font-family: inherit; }
+      .mov-input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 4px; color: var(--text); font-size: 11.5px; font-family: inherit; }
       .mov-input:focus { outline: none; border-color: var(--gold); }
       .mov-input:disabled { background: transparent; border-color: transparent; color: var(--text); opacity: 1; -webkit-text-fill-color: var(--text); appearance: none; -webkit-appearance: none; }
       .mov-num { font-family: 'IBM Plex Mono', monospace; }
-      .mov-saldo { text-align: right; font-size: 12px; font-weight: 600; }
+      .mov-saldo { text-align: right; font-size: 11.5px; white-space: nowrap; font-weight: 600; }
       .mov-saldo.neg { color: var(--danger); }
-      .mov-acoes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
-      .mov-btn { display: inline-flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; font-size: 11px; font-weight: 600; font-family: inherit; color: var(--text); cursor: pointer; white-space: nowrap; }
-      .mov-btn:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }
-      .mov-btn.ativo { background: var(--gold); border-color: var(--gold); color: #FFFFFF; }
-      .mov-btn.pag.ativo { background: var(--ok); border-color: var(--ok); }
-      .mov-btn:disabled { cursor: default; }
-      .mov-x { background: none; border: none; color: var(--muted); cursor: pointer; padding: 4px; display: inline-flex; border-radius: 999px; }
-      .mov-x:hover { color: var(--danger); }
+      .mov-acoes { display: flex; align-items: center; gap: 2px; justify-content: flex-end; }
+      .mov-cab-acoes { text-align: right; font-size: 9px; white-space: nowrap; }
+      .mov-ic { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); cursor: pointer; padding: 0; flex: none; }
+      .mov-ic:hover { border-color: var(--gold); color: var(--gold); }
+      .mov-ic.ativo { background: var(--gold); border-color: var(--gold); color: #FFFFFF; }
+      .mov-ic.pag.ativo { background: var(--ok); border-color: var(--ok); }
+      .mov-ic.mov-x { border-color: transparent; background: none; width: 22px; }
+      .mov-ic.mov-x:hover { color: var(--danger); }
+      .mov-ic.vazio { border: none; background: none; width: 22px; cursor: default; }
       .mov-add { justify-self: start; display: inline-flex; align-items: center; gap: 4px; background: none; border: 1px dashed var(--line); border-radius: 999px; padding: 5px 12px; color: var(--muted); font-size: 11px; font-family: inherit; cursor: pointer; }
       .mov-add:hover { color: var(--gold); border-color: var(--gold); }
       .mov-hidden .mov-num { filter: blur(6px); }
