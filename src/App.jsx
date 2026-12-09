@@ -2089,6 +2089,44 @@ function MovimentacoesPage({ userId, hidden }) {
     })();
   }, []);
 
+  // Importação única da planilha: substitui TODO o Real dos meses dez/2025–dez/2026 (mesmo o que já foi
+  // alterado) pelos dados da aba MOV. Roda uma vez por navegador; depois disso o Real é seu.
+  useEffect(() => {
+    if (!loaded || erro) return;
+    const flag = `xcore-mov-import-v2-${userId}`;
+    let feito = false;
+    try { feito = !!localStorage.getItem(flag); } catch (e) { feito = false; }
+    if (feito) return;
+    Object.keys(MOV_HISTORICO).forEach((mes) => semeados.current.add(`${mes}|real`));
+    (async () => {
+      let ok = true;
+      for (const [mes, hist] of Object.entries(MOV_HISTORICO)) {
+        const del = await supabase.from("movimentacoes").delete().eq("cenario", "real").eq("mes", mes);
+        if (del.error) { setErro(del.error.message); ok = false; break; }
+        await supabase.from("movimentacoes_meses").delete().eq("cenario", "real").eq("mes", mes);
+        const novas = hist.map(([dia, movimento, referencia, valor, pago], i) => ({
+          user_id: userId, cenario: "real", mes, ordem: i + 1,
+          data: dia ? `${mes}-${String(dia).padStart(2, "0")}` : null,
+          movimento, referencia, valor, fechada: false, pago: !!pago,
+        }));
+        const res = await Promise.all(novas.map((n) => supabase.from("movimentacoes").insert(n).select().single()));
+        const falha = res.find((x) => x.error);
+        if (falha) { setErro(falha.error.message); ok = false; break; }
+        const inseridas = res.map((x) => mapMov(x.data));
+        let ovNovo = null;
+        if (MOV_SALDOS_INICIAIS[mes] !== undefined) {
+          const up = await supabase
+            .from("movimentacoes_meses")
+            .upsert({ user_id: userId, cenario: "real", mes, saldo_inicial: MOV_SALDOS_INICIAIS[mes] }, { onConflict: "user_id,cenario,mes" });
+          if (!up.error) ovNovo = { cenario: "real", mes, saldoInicial: MOV_SALDOS_INICIAIS[mes] };
+        }
+        setRows((prev) => [...prev.filter((r) => !(r.cenario === "real" && r.mes === mes)), ...inseridas]);
+        setOverrides((prev) => [...prev.filter((o) => !(o.cenario === "real" && o.mes === mes)), ...(ovNovo ? [ovNovo] : [])]);
+      }
+      if (ok) { try { localStorage.setItem(flag, "1"); } catch (e) { /* sem storage: reimporta na próxima vez */ } }
+    })();
+  }, [loaded, erro, userId]);
+
   // meses abertos que ainda não têm linhas nascem preenchidos: o Planejado com o modelo padrão e o
   // Real com os dados da planilha (quando existem) ou também com o modelo padrão.
   // Um Real que só tem as linhas padrão zeradas (nada mexido) é trocado pelos dados da planilha.
